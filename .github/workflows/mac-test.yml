@@ -1,0 +1,69 @@
+name: mac-helper-test
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Environment
+        run: |
+          sw_vers
+          uname -m
+          clang --version | head -1
+
+      - name: Build (clang, both arch)
+        run: |
+          clang -O2 -arch arm64 -o kudong_token_mac_arm64 helper_mac.c
+          clang -O2 -arch x86_64 -o kudong_token_mac_x86_64 helper_mac.c
+          file kudong_token_mac_*
+
+      - name: Codesign with debugger entitlement
+        run: |
+          cat > ent.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.cs.debugger</key>
+            <true/>
+          </dict>
+          </plist>
+          PLIST
+          codesign --force --sign - --entitlements ent.plist kudong_token_mac_x86_64
+          codesign --force --sign - --entitlements ent.plist kudong_token_mac_arm64
+          codesign -dv --entitlements :- kudong_token_mac_x86_64 2>&1 | head -20
+
+      - name: Smoke run (no WeChat -> expect exit 2)
+        run: |
+          set +e
+          ARCH=$(uname -m)
+          if [ "$ARCH" = "arm64" ]; then BIN=./kudong_token_mac_arm64; else BIN=./kudong_token_mac_x86_64; fi
+          chmod +x "$BIN"
+          OUT=$("$BIN" 2>&1); RC=$?
+          echo "native=$BIN exit=$RC"
+          echo "$OUT"
+          test "$RC" = "2"
+
+      - name: build.sh (universal binary)
+        run: |
+          chmod +x build.sh
+          ./build.sh
+          file kudong_token_mac
+
+      - name: bash syntax check
+        run: bash -n 酷动助手.command && echo "syntax ok"
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-binaries
+          path: |
+            kudong_token_mac
+            kudong_token_mac_arm64
+            kudong_token_mac_x86_64
